@@ -1,7 +1,7 @@
--Ofast -march=znver4
--Ofast -msse2 -mavx -mavx2 -mfma -mtune=znver4
--Ofast -march=znver2 -msse2 -mavx -mavx2 -mfma -mtune=znver4
--Ofast -march=broadwell
--Ofast -msse2 -mavx -mavx2 -mavx512f -mavx512cd -mavx512vl -mavx512bw -mavx512dq
--Ofast -msse2 -mavx -mavx2
--Ofast -msse2 -mavx
+-Ofast -flto -march=znver4
+-Ofast -flto -msse2 -mavx -mavx2 -mfma -mtune=znver4
+-Ofast -flto -march=znver2 -msse2 -mavx -mavx2 -mfma -mtune=znver4
+-Ofast -flto -march=broadwell
+-Ofast -flto -msse2 -mavx -mavx2 -mavx512f -mavx512cd -mavx512vl -mavx512bw -mavx512dq
+-Ofast -flto -msse2 -mavx -mavx2
+-Ofast -flto -msse2 -mavx
