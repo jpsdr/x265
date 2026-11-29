@@ -2,6 +2,10 @@
 @mkdir 10bit
 @mkdir 8bit
 
+@copy Directory.Build.props .\8bit
+@copy Directory.Build.props .\10bit
+@copy Directory.Build.props .\12bit
+
 @cd 12bit
 G:\CMakex64_W10\bin\cmake -G "Visual Studio 17" -A x64 ../../../source -DENABLE_SCC_EXT=ON -DENABLE_LIBVMAF=ON -DENABLE_MULTIVIEW=ON -DENABLE_ALPHA=ON -DENABLE_VAPOURSYNTH=ON -DENABLE_AVISYNTH=ON -DHIGH_BIT_DEPTH=ON -DENABLE_HDR10_PLUS=ON -DEXPORT_C_API=OFF -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DMAIN12=ON -DSTATIC_LINK_CRT=OFF  -DENABLE_LTO=ON -DCMAKE_CXX_FLAGS_RELEASE="/sdl- /Oi /Ot /Oy /GT /GL /GF /GS- /Gy /Qpar /arch:AVX2"
 
