@@ -818,6 +818,7 @@ bool RateControl::init(const SPS& sps)
                     else {
                         CMP_OPT_FIRST_PASS(" keyint", m_param->keyframeMax);
                     }
+                    CMP_OPT_FIRST_PASS("gop-lookahead", m_param->gopLookahead);
                     CMP_OPT_FIRST_PASS("scenecut", m_param->scenecutThreshold);
                     CMP_OPT_FIRST_PASS("intra-refresh", m_param->bIntraRefresh);
                     CMP_OPT_FIRST_PASS("frame-dup", m_param->bEnableFrameDuplication);
