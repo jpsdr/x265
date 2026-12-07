@@ -28,6 +28,7 @@
 #include "common.h"
 #include "param.h"
 #include "input/input.h"
+#include "input/timeinput.h"
 #include "output/output.h"
 #include "output/reconplay.h"
 
@@ -424,6 +425,7 @@ static const struct option long_options[] =
     { "scenecut-qp-config", required_argument, NULL, 0 },
     { "film-grain", required_argument, NULL, 0 },
     { "aom-film-grain", required_argument, NULL, 0 },
+    { "vfr-file", required_argument, NULL, 0 },
     { "frame-rc",no_argument, NULL, 0 },
     { "no-frame-rc",no_argument, NULL, 0 },
     { "threaded-me", no_argument, NULL, 0 },
@@ -445,6 +447,7 @@ static const struct option long_options[] =
         ReconFile* recon[MAX_LAYERS];
         OutputFile* output;
         FILE*       psfile;
+        TimeInput*  timeInput;    /* --vfr-file: per-frame durations for VFR */
         FILE*       qpfile;
         FILE*       zoneFile;
         FILE*    dolbyVisionRpu;    /* File containing Dolby Vision BL RPU metadata */
@@ -461,7 +464,6 @@ static const struct option long_options[] =
         bool bDither;
         uint32_t seek;              // number of frames to skip from the beginning
         uint32_t framesToBeEncoded; // number of frames to encode
-        uint64_t totalbytes;
         int64_t startTime;
         int64_t prevUpdateTime;
         const char* readerOpts;
@@ -499,6 +501,7 @@ static const struct option long_options[] =
                 inputfn[i] = NULL;
             output = NULL;
             psfile = NULL;
+            timeInput = NULL;
             qpfile = NULL;
             zoneFile = NULL;
             dolbyVisionRpu = NULL;
@@ -511,7 +514,6 @@ static const struct option long_options[] =
             param = NULL;
             vmafData = NULL;
             framesToBeEncoded = seek = 0;
-            totalbytes = 0;
             bProgress = true;
             bForceY4m = false;
             startTime = x265_mdate();
@@ -537,7 +539,7 @@ static const struct option long_options[] =
         }
 
         void destroy();
-        void printStatus(uint32_t frameNum);
+        void printStatus(uint32_t frameNum, x265_encoder* encoder);
         bool parse(int argc, char **argv);
         bool parseZoneParam(int argc, char **argv, x265_param* globalParam, int zonefileCount);
         bool checkParamsWithCustomPicStruct(const x265_param* globalParam, const char *optName);
