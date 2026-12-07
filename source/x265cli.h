@@ -488,6 +488,8 @@ static const struct option long_options[] =
         int64_t pulldownFpsRatioNum;
         int64_t pulldownFpsRatioDenom;
         int64_t pulldownCumulatedTickError;
+		
+        uint64_t totalbytes;
 
         /* in microseconds */
         static const int UPDATE_INTERVAL = 250000;
@@ -536,6 +538,7 @@ static const struct option long_options[] =
             pulldownFpsRatioNum = 0;
             pulldownFpsRatioDenom = 0;
             pulldownCumulatedTickError = 0;
+            totalbytes = 0;
         }
 
         void destroy();
