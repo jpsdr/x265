@@ -512,8 +512,9 @@ void TemporalFilter::init(const x265_param* param)
     m_blockVarStride = m_sourceWidth / varBlockSize;
     m_blockVariance = X265_MALLOC(double, m_blockVarStride * (m_sourceHeight / varBlockSize));
 
-    /* mvs is indexed per 8x8 luma block; noise and error also per 4x4 chroma block in
-     * bilateralFilterCore, which needs a larger grid for 4:2:2 and 4:4:4 */
+    /* mvs, error and ssd are indexed per 8x8 luma block, also by the chroma planes in
+     * bilateralFilterCore. The grid is sized for the larger of that and the 4x4 chroma
+     * block grid, which 4:2:2 and 4:4:4 used to index; only the luma part is read. */
     m_blockGridStride = m_sourceWidth / 8;
     m_blockGridRows = m_sourceHeight / 8;
     if (m_numComponents > 1)
@@ -544,8 +545,6 @@ int TemporalFilter::createRefPicInfo(TemporalFilterRefPicInfo* refFrame)
     refFrame->mvsStride2 = m_sourceWidth / 16;
 
     // cppcheck-suppress cstyleCast
-    CHECKED_MALLOC_ZERO(refFrame->noise, int, numBlocks);
-    // cppcheck-suppress cstyleCast
     CHECKED_MALLOC_ZERO(refFrame->error, int, numBlocks);
     // cppcheck-suppress cstyleCast
     CHECKED_MALLOC_ZERO(refFrame->ssd, int, numBlocks);
@@ -566,7 +565,6 @@ void TemporalFilter::resetRefPicInfo(TemporalFilterRefPicInfo* refFrame)
     memset(refFrame->mvs1, 0, sizeof(MV) * numBlocks16);
     memset(refFrame->mvs2, 0, sizeof(MV) * numBlocks16);
     memset(refFrame->mvs, 0, sizeof(MV) * numBlocks);
-    memset(refFrame->noise, 0, sizeof(int) * numBlocks);
     memset(refFrame->error, 0, sizeof(int) * numBlocks);
     memset(refFrame->ssd, 0, sizeof(int) * numBlocks);
 }
@@ -684,8 +682,15 @@ void TemporalFilter::bilateralFilterCore(Frame* frame, TemporalFilterRefPicInfo*
             for (int bx = 0; bx + blkSize <= width; bx += blkSize)
             {
                 const pixel* srcPel = srcPelPlane + by * srcStride + bx;
+                /* mvs, error and ssd come from the luma motion search: index them by the
+                 * co-located 8x8 luma block, whatever the plane's block size and subsampling */
+                const int lumaBlkRow = (by << csy) / 8;
+                const int lumaBlkCol = (bx << csx) / 8;
 
                 // Step 1: noise computation via SIMD primitive
+                /* Per block scratch: the row jobs run in parallel and, with 4:2:2 or 4:4:4
+                 * chroma, a job's chroma blocks map onto other jobs' rows of any shared grid. */
+                int blockNoise[MCSTF_MAX_REFS];
                 double minError = DBL_MAX;
                 for (int i = 0; i < numRefs; i++)
                 {
@@ -702,11 +707,10 @@ void TemporalFilter::bilateralFilterCore(Frame* frame, TemporalFilterRefPicInfo*
 
                     const int cntV = blkSize * blkSize;
                     const int cntD = 2 * cntV - blkSize - blkSize;
-                    refPicInfo->noise[(by / blkSize) * refPicInfo->mvsStride + (bx / blkSize)] =
-                        (int)round((15.0 * cntD / cntV * iVariance + 5.0) / (iDiffsum + 5.0));
+                    blockNoise[i] = (int)round((15.0 * cntD / cntV * iVariance + 5.0) / (iDiffsum + 5.0));
                     /* an unused reference must not scale the weights of the others */
                     if (!m_refUntracked[i])
-                        minError = X265_MIN(minError, (double)refPicInfo->error[(by / blkSize) * refPicInfo->mvsStride + (bx / blkSize)]);
+                        minError = X265_MIN(minError, (double)refPicInfo->error[lumaBlkRow * refPicInfo->mvsStride + lumaBlkCol]);
                 }
 
                 // Step 2: pre-compute vww / vsw (block-level)
@@ -723,7 +727,7 @@ void TemporalFilter::bilateralFilterCore(Frame* frame, TemporalFilterRefPicInfo*
                 {
                     TemporalFilterRefPicInfo *rp = &m_mcstfRefList[i];
                     if (!rp->origOffset || m_refUntracked[i]) continue;
-                    const int li = ((by << csy) / 8) * rp->mvsStride + ((bx << csx) / 8);
+                    const int li = lumaBlkRow * rp->mvsStride + lumaBlkCol;
                     const double vx = (double)rp->mvs[li].x / rp->origOffset;
                     const double vy = (double)rp->mvs[li].y / rp->origOffset;
                     vsumx += vx;
@@ -742,8 +746,8 @@ void TemporalFilter::bilateralFilterCore(Frame* frame, TemporalFilterRefPicInfo*
                 for (int i = 0; i < numRefs; i++)
                 {
                     TemporalFilterRefPicInfo* refPicInfo = &m_mcstfRefList[i];
-                    const int error = refPicInfo->error[(by / blkSize) * refPicInfo->mvsStride + (bx / blkSize)];
-                    const int noise = refPicInfo->noise[(by / blkSize) * refPicInfo->mvsStride + (bx / blkSize)];
+                    const int error = refPicInfo->error[lumaBlkRow * refPicInfo->mvsStride + lumaBlkCol];
+                    const int noise = blockNoise[i];
                     const int index = X265_MIN(3, std::abs(refPicInfo->origOffset) - 1);
                     double ww = 1, sw = 1;
                     ww *= (noise < 25) ? 1 : 1.2;
@@ -752,7 +756,7 @@ void TemporalFilter::bilateralFilterCore(Frame* frame, TemporalFilterRefPicInfo*
                     sw *= (error < 50) ? 1.3 : 1;
                     ww *= ((minError + 1) / (error + 1));
 
-                    const int ssdIdx = ((by << csy) / 8) * refPicInfo->mvsStride + ((bx << csx) / 8);
+                    const int ssdIdx = lumaBlkRow * refPicInfo->mvsStride + lumaBlkCol;
                     /* with <2 usable references mvSpread fall back to
                      * reference's own MV pinned at the search reach. */
                     bool motionUnreliable;
@@ -1187,8 +1191,6 @@ void TemporalFilter::destroyRefPicInfo(TemporalFilterRefPicInfo* curFrame)
             X265_FREE(curFrame->mvs1);
         if (curFrame->mvs2)
             X265_FREE(curFrame->mvs2);
-        if (curFrame->noise)
-            X265_FREE(curFrame->noise);
         if (curFrame->error)
             X265_FREE(curFrame->error);
         if (curFrame->ssd)
