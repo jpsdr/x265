@@ -55,6 +55,7 @@ static inline bool shouldRunMLPred(const Encoder* top, const Frame* frame)
 #endif
 
 FrameEncoder::FrameEncoder()
+    : m_rce()
 {
     m_reconfigure = false;
     m_bNeedReconOutput = false;
@@ -68,13 +69,13 @@ FrameEncoder::FrameEncoder()
     m_nr = NULL;
     m_tld = NULL;
     m_rows = NULL;
+    m_rowSliceTotalBits = NULL;
     m_top = NULL;
     m_param = NULL;
     m_cuGeoms = NULL;
     m_ctuGeomMap = NULL;
     m_localTldIdx = 0;
     memset(m_mcstfCompensatedPics, 0, sizeof(m_mcstfCompensatedPics));
-    memset(&m_rce, 0, sizeof(RateControlEntry));
     for (int layer = 0; layer < MAX_LAYERS; layer++)
     {
         m_prevOutputTime[layer] = x265_mdate();
@@ -107,6 +108,7 @@ void FrameEncoder::destroy()
     delete[] m_outStreams;
     delete[] m_backupStreams;
     X265_FREE(m_sliceBaseRow);
+    X265_FREE(m_rowSliceTotalBits);
     X265_FREE((void*)m_bAllRowsStop);
     X265_FREE((void*)m_vbvResetTriggerRow);
     X265_FREE(m_sliceMaxBlockRow);
@@ -153,9 +155,11 @@ bool FrameEncoder::init(Encoder *top, int numRows, int numCols)
     bool ok = !!m_numRows;
 
     m_sliceBaseRow = X265_MALLOC(uint32_t, m_param->maxSlices + 1);
+    m_rowSliceTotalBits = X265_MALLOC(int64_t, m_param->maxSlices);
     m_bAllRowsStop = X265_MALLOC(bool, m_param->maxSlices);
     m_vbvResetTriggerRow = X265_MALLOC(int, m_param->maxSlices);
     ok &= !!m_sliceBaseRow;
+    ok &= !!m_rowSliceTotalBits;
     m_sliceGroupSize = (uint16_t)(m_numRows + m_param->maxSlices - 1) / m_param->maxSlices;
     uint32_t sliceGroupSizeAccu = (m_numRows << 8) / m_param->maxSlices;    
     uint32_t rowSum = sliceGroupSizeAccu;
@@ -524,8 +528,7 @@ void FrameEncoder::compressFrame(int layer)
     m_completionCount = 0;
     memset((void*)m_bAllRowsStop, 0, sizeof(bool) * m_param->maxSlices);
     memset((void*)m_vbvResetTriggerRow, -1, sizeof(int) * m_param->maxSlices);
-    m_rowSliceTotalBits[0] = 0;
-    m_rowSliceTotalBits[1] = 0;
+    memset(m_rowSliceTotalBits, 0, sizeof(int64_t) * m_param->maxSlices);
 
     m_SSDY[layer] = m_SSDU[layer] = m_SSDV[layer] = 0;
     m_ssim[layer] = 0;
@@ -895,7 +898,7 @@ void FrameEncoder::compressFrame(int layer)
 
         if (vui->frameFieldInfoPresentFlag)
         {
-            if (m_frame[layer]->m_picStruct == PIC_STRUCT_AUTO)
+            if (m_frame[layer]->m_picStruct == X265_PIC_STRUCT_AUTO)
             {
                 /* field_seq_flag is 1, so each picture is a single field. Signal
                  * the field pair with pic_struct 9-12 (H.265 Table D.2, pairing in
@@ -907,11 +910,11 @@ void FrameEncoder::compressFrame(int layer)
                  * when a library caller leaves fieldNum at 0, the even POC is. */
                 const bool firstField = slice->m_fieldNum ? (slice->m_fieldNum == 1) : !(slice->m_poc & 1);
                 if (m_param->interlaceMode == 2)      /* bff: first field is the bottom field */
-                    sei->m_picStruct = firstField ? PIC_STRUCT_BOTTOM_NEXTTOP : PIC_STRUCT_TOP_PREVBOTTOM;
+                    sei->m_picStruct = firstField ? X265_PIC_STRUCT_BOTTOM_NEXTTOP : X265_PIC_STRUCT_TOP_PREVBOTTOM;
                 else if (m_param->interlaceMode == 1) /* tff: first field is the top field */
-                    sei->m_picStruct = firstField ? PIC_STRUCT_TOP_NEXTBOTTOM : PIC_STRUCT_BOTTOM_PREVTOP;
+                    sei->m_picStruct = firstField ? X265_PIC_STRUCT_TOP_NEXTBOTTOM : X265_PIC_STRUCT_BOTTOM_PREVTOP;
                 else
-                    sei->m_picStruct = PIC_STRUCT_PROGRESSIVE_FRAME;
+                    sei->m_picStruct = X265_PIC_STRUCT_PROGRESSIVE_FRAME;
             }
             else
                 sei->m_picStruct = m_frame[layer]->m_picStruct;
@@ -1096,7 +1099,7 @@ void FrameEncoder::compressFrame(int layer)
                             refpic->m_reconRowFlag[rowIdx].waitForChange(0);
 
                         if ((bUseWeightP || bUseWeightB) && m_mref[l][ref].isWeighted)
-                            m_mref[l][ref].applyWeight(rowIdx, m_numRows, sliceEndRow, sliceId);
+                            m_mref[l][ref].applyWeight(rowIdx + 1, sliceStartRow, sliceEndRow + 1, sliceId);
                     }
                 }
 
@@ -1159,7 +1162,7 @@ void FrameEncoder::compressFrame(int layer)
                             refpic->m_reconRowFlag[rowIdx].waitForChange(0);
 
                         if ((bUseWeightP || bUseWeightB) && m_mref[l][ref].isWeighted)
-                            m_mref[list][ref].applyWeight(rowIdx, m_numRows, m_numRows, 0);
+                            m_mref[list][ref].applyWeight(rowIdx + 1, 0, m_numRows, 0);
                     }
                 }
 
@@ -2223,17 +2226,13 @@ void FrameEncoder::processRowEncoder(int intRow, ThreadLocalData& tld, int layer
 
         if (bLastRowInSlice)
         {
-            for (uint32_t i = endRowInSlicePlus1 - m_filterRowDelay; i < endRowInSlicePlus1; i++)
+            const uint32_t filterRowCount = X265_MIN(m_filterRowDelay, rowInSlice + 1);
+            for (uint32_t i = endRowInSlicePlus1 - filterRowCount; i < endRowInSlicePlus1; i++)
             {
                 enableRowFilter(m_row_to_idx[i]);
             }
-            tryWakeOne();
-        }
-
-        // handle specially case - single row slice
-        if  (bFirstRowInSlice & bLastRowInSlice)
-        {
-            enqueueRowFilter(m_row_to_idx[row]);
+            if (rowInSlice < m_filterRowDelay)
+                enqueueRowFilter(m_row_to_idx[m_sliceBaseRow[sliceId]]);
             tryWakeOne();
         }
     }
