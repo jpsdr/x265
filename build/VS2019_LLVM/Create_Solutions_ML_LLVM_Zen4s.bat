@@ -1,0 +1,2 @@
+@call Create_Solutions_ML_LLVM_Core.bat "/arch:AVX2 -march=znver2 -msse2 -mavx -mavx2 -mfma -mtune=znver4"
+pause
