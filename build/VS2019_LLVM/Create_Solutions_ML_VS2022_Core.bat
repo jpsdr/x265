@@ -18,6 +18,6 @@ G:\CMakex64_W10\bin\cmake -G "Visual Studio 17" -A x64 -T ClangCL ../../../sourc
 -DENABLE_CLI=ON ^
 -DSTATIC_LINK_CRT=OFF ^
 -DENABLE_LTO=ON ^
--DCMAKE_CXX_FLAGS_RELEASE="/sdl- /Oi /Ot /Oy /GL /GF /GS- /Gy /Qpar /guard:cf- -Ofast -flto %~1"
+-DCMAKE_CXX_FLAGS_RELEASE="/sdl- /Oi /Ot /Oy /GT /GL /GF /GS- /Gy /Qpar /guard:cf- -Ofast -flto %~1"
 
 @popd
