@@ -3520,7 +3520,7 @@ void Encoder::finishFrameStats(Frame* curFrame, FrameEncoder *curEncoder, x265_f
         if (m_param->bSelectiveMCSTF && m_param->csvLogLevel >= 2)
         {
             frameStats->frameNoise     = curFrame->m_lowres.noiseScore;
-            frameStats->isMCSTFEnabled = curFrame->m_lowres.bApplyFilter ? 1 : 0;
+            frameStats->isMCSTFEnabled = curFrame->m_lowres.bApplyFilter && curFrame->m_mcstf->m_isFiltered ? 1 : 0;
         }
 
         if (m_param->csvLogLevel >= 1)
@@ -4528,7 +4528,9 @@ void Encoder::configure(x265_param *p)
     }
 
     if (p->bEnableTemporalFilter)
-        x265_log(p, X265_LOG_INFO, "MCSTF temporal pre-filter enabled (alters source before encoding); use --no-mcstf to disable\n");
+        x265_log(p, X265_LOG_INFO,
+                 "MCSTF temporal pre-filter enabled for slice QP above 10 (alters source before encoding); use "
+                 "--no-mcstf to disable\n");
 
     if ((p->bEnableTemporalSubLayers > 2) && !p->bframes)
     {
